@@ -1,4 +1,4 @@
-# Copyright 2022 Nils Knieling
+# Copyright 2022-2026 Nils Knieling
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -20,7 +20,7 @@ variable "project_id" {
   type        = string
   nullable    = false
   description = "The project ID for the resources"
-  # https://cloud.google.com/resource-manager/docs/creating-managing-projects#before_you_begin
+  # https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects#before_you_begin
   validation {
     # Must be 6 to 30 characters in length.
     # Can only contain lowercase letters, numbers, and hyphens.
@@ -42,11 +42,11 @@ variable "target_amount" {
   type        = number
   nullable    = false
   description = "Set maximum monthly budget amount (currency as in billing account)"
-  default     = "1000"
+  default     = 1000
   validation {
-    # https://cloud.google.com/billing/docs/reference/budget/rest/v1/billingAccounts.budgets#BudgetAmount
-    condition     = can(regex("^[0-9]+$", var.target_amount))
-    error_message = "Specify amount as 64-bit signed integer (1 - 10000000..)!"
+    # https://docs.cloud.google.com/billing/docs/reference/budget/rest/v1/billingAccounts.budgets#BudgetAmount
+    condition     = var.target_amount >= 1 && floor(var.target_amount) == var.target_amount
+    error_message = "Specify amount as a positive integer (1 - 10000000..)!"
   }
 }
 

@@ -8,18 +8,18 @@
 With this repo you can cap costs and stop usage for a Google Cloud project by disabling Cloud Billing automatically.
 Removing the billing account from a project will cause all Google Cloud services in the project to terminate, including free-tier services.
 
-![Image: Architecture](https://raw.githubusercontent.com/Cyclenerd/poweroff-google-cloud-cap-billing/master/img/stop-billing.jpg)
+![Image: Architecture](https://raw.githubusercontent.com/Cyclenerd/poweroff-google-cloud-cap-billing/master/img/stop-billing.jpg?v2)
 
-You might want cap costs because you have a hard limit on how much money you can spend on Google Cloud. This is typical for students, researchers, or developers working in sandbox environments. In these cases you want to stop the spending and might be willing to shutdown all your Google Cloud services and usage when your budget limit is reached.
+You might want to cap costs because you have a hard limit on how much money you can spend on Google Cloud. This is typical for students, researchers, or developers working in sandbox environments. In these cases you want to stop the spending and might be willing to shut down all your Google Cloud services and usage when your budget limit is reached.
 
 > **Warning**
 > When you remove Cloud Billing from your project, all resources are shut down.
 > The resources may not shut down gracefully and be irretrievably deleted.
-> There is no gracefully recovery if you disable Cloud Billing.
+> There is no graceful recovery if you disable Cloud Billing.
 > You can re-enable Cloud Billing,
 > but there is no guarantee that the service will be restored and manual configuration is required.
 
-Everything is based on the original [Google Cloud documentation](https://docs.cloud.google.com/billing/docs/how-to/budgets-programmatic-notifications#cap_disable_billing_to_stop_usage).
+Everything is based on the original [Google Cloud documentation](https://docs.cloud.google.com/billing/docs/how-to/disable-billing-with-notifications).
 
 This repo has the advantage that everything is deployed automatically thanks to Terraform.
 You don't have to set up all the steps each time for additional projects.
@@ -40,7 +40,7 @@ Trust repo:
 
 ![Screenshot: Cloud Shell trust repo](https://raw.githubusercontent.com/Cyclenerd/poweroff-google-cloud-cap-billing/master/img/trust-repo.jpg)
 
-You need to be the Owner and Billing Account Administrator of the project.
+You need to be the Owner (Admin) and Billing Account Administrator of the project.
 
 ### 1️⃣ Clone
 
@@ -65,11 +65,13 @@ Replace `YOUR-GOOGLE-CLOUD-PROJECT` with your Google Cloud project ID:
 ```bash
 export GOOGLE_CLOUD_PROJECT="YOUR-GOOGLE-CLOUD-PROJECT"
 gcloud config set project "$GOOGLE_CLOUD_PROJECT"
+gcloud config set billing/quota_project "$GOOGLE_CLOUD_PROJECT"
+gcloud auth application-default set-quota-project "$GOOGLE_CLOUD_PROJECT"
 ```
 
 ### 3️⃣ Deploy
 
-Now you can create a budget alert and Cloud Function for this project:
+Now you can create a budget alert and Cloud Run function (2nd gen) for this project:
 ```bash
 # Stop billing if 1000 USD are exceeded
 terraform apply \
@@ -84,13 +86,14 @@ The APIs are **not** disabled again on `terraform destroy`.
 In detail the following is added to the project:
 
 1. Required Google Cloud APIs and services
-1. Service account : `sa-cap-billing@...`
+1. Runtime & Eventarc trigger service account : `sa-cap-billing@...`
+1. Dedicated Cloud Build service account : `sa-cap-billing-build@...`
 1. Custom role : `myCapBilling`
 1. Pub/Sub topic : `cap-billing-alert`
 1. Pub/Sub subscription : `cap-billing-alert-pull`
 1. Budget alert : `Unlink YOUR-GOOGLE-CLOUD-PROJECT from billing account`
-1. Storage bucket for Cloud Function source code : `RANDOM-UUID`
-1. Cloud Function with Pub/Sub event trigger : `cap-billing-RANDOM-HEX`
+1. Storage bucket for Cloud Run function source code : `RANDOM-UUID`
+1. Cloud Run function (2nd gen) with Eventarc Pub/Sub trigger : `cap-billing-RANDOM-HEX`
 
 #### Variables
 
@@ -115,20 +118,20 @@ terraform apply \
 ```
 
 Or via config file `terraform.tfvars`:
-```text
+```hcl
 # Project ID
-project_id=bla-fa-123
+project_id = "bla-fa-123"
 # Target amount
-target_amount=10
+target_amount = 10
 # Pub/Sub topic
-pubsub_topic=stop-billing-alert
+pubsub_topic = "stop-billing-alert"
 ```
 Apply with config file:
 ```bash
 terraform apply
 ```
 
-» [Terraform Help](https://www.terraform.io/language/values/variables)
+» [Terraform Help](https://developer.hashicorp.com/terraform/language/values/variables)
 
 
 ### 💥 Test
@@ -139,17 +142,17 @@ Do it only if you are sure and the project is not important.
 
 Check active billing account:
 ```bash
-gcloud beta billing projects describe "$GOOGLE_CLOUD_PROJECT" | grep billingAccountName
+gcloud billing projects describe "$GOOGLE_CLOUD_PROJECT" | grep billingAccountName
 ```
 
-Send a message that triggers the Cloud Function and disables billing:
+Send a message that triggers the Cloud Run function and disables billing:
 ```bash
 gcloud pubsub topics publish "cap-billing-alert" --message='{ "costAmount" : 2, "budgetAmount": 1 }'
 ```
 
 Wait a while... Billing should then be disabled.
 ```bash
-gcloud beta billing projects describe "$GOOGLE_CLOUD_PROJECT" | grep billingAccountName
+gcloud billing projects describe "$GOOGLE_CLOUD_PROJECT" | grep billingAccountName
 ```
 
 ## 💸 Enable Billing
@@ -160,12 +163,46 @@ Enable billing for an existing project:
 
 » [Google documentation](https://docs.cloud.google.com/billing/docs/how-to/modify-project#enable_billing_for_an_existing_project)
 
+## 🐛 Known Errors
+
+### `One or more users named in the policy do not belong to a permitted customer`
+
+When creating `google_billing_budget`, `terraform apply` may fail with:
+
+```text
+Error: Error creating Budget: googleapi: Error 400: ... IAMPolicy.SetIamPolicy;One or more users named in the policy do not belong to a permitted customer.
+```
+
+**Cause:** Your Google Cloud organization enforces **Domain Restricted Sharing** (`constraints/iam.allowedPolicyMemberDomains`, enabled by default for organizations created on or after May 3, 2024). Linking a Pub/Sub topic to a budget automatically grants `roles/pubsub.publisher` on the topic to `serviceAccount:billing-budget-alert@system.gserviceaccount.com`, which is blocked by that organization policy.
+
+**Fix:** As an Organization Policy Administrator (`roles/orgpolicy.policyAdmin`), choose one of the following options ([Google Cloud documentation](https://docs.cloud.google.com/organization-policy/restrict-domains)):
+
+* **Legacy `iam.allowedPolicyMemberDomains` constraint:** Temporarily allow all on the project while running `terraform apply`, then restore inheritance afterwards (existing IAM bindings remain valid):
+  ```bash
+  cat <<EOF > /tmp/allow-all.yaml
+  name: projects/$GOOGLE_CLOUD_PROJECT/policies/iam.allowedPolicyMemberDomains
+  spec:
+    rules:
+      - allowAll: true
+  EOF
+  gcloud org-policies set-policy /tmp/allow-all.yaml
+
+  # Wait ~1 minute, then run terraform apply
+  terraform apply \
+    -var="project_id=$GOOGLE_CLOUD_PROJECT" \
+    -var="target_amount=1000"
+
+  # Restore organization policy inheritance on the project
+  gcloud org-policies reset iam.allowedPolicyMemberDomains --project="$GOOGLE_CLOUD_PROJECT"
+  rm /tmp/allow-all.yaml
+  ```
+
 ## 📎 Prerequisites
 
 To run the commands described in this repo, you need the following:
 
-1. Install the [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk) version 585.0.0 or later
-1. Install [Terraform](https://www.terraform.io/downloads.html) version 1.12.2 or later.
+1. Install the [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk) version 596.0.0 or later.
+1. Install [Terraform](https://developer.hashicorp.com/terraform/install) version 1.12.2 or later.
 1. Set up a Google Cloud
    [billing account](https://docs.cloud.google.com/billing/docs/how-to/manage-billing-account) and project.
 

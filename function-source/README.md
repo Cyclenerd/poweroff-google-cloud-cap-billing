@@ -1,3 +1,3 @@
 # Stop Billing Function
 
-This function will remove the billing account associated with the project if the cost amount is higher than the budget amount.
+This Cloud Run function (2nd gen) removes the billing account associated with the project when the reported cost exceeds the budget amount.

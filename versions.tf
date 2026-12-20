@@ -22,12 +22,12 @@ terraform {
     google = {
       # https://registry.terraform.io/providers/hashicorp/google/latest/docs
       source  = "hashicorp/google"
-      version = ">= 8.3.0"
+      version = ">= 8.12.0"
     }
-    null = {
-      # https://registry.terraform.io/providers/hashicorp/null/latest
-      source  = "hashicorp/null"
-      version = ">= 3.3.2"
+    time = {
+      # https://registry.terraform.io/providers/hashicorp/time/latest
+      source  = "hashicorp/time"
+      version = ">= 0.14.2"
     }
     random = {
       # https://registry.terraform.io/providers/hashicorp/random/latest
