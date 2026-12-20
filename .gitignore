@@ -12,3 +12,10 @@ crash.*.log
 *.tfstate
 *.tfstate.backup
 *.tfvars
+
+# Generated Cloud Run function source archive
+function-source.zip
+
+# Python cache
+__pycache__/
+*.py[cod]
